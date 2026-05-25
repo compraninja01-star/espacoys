@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Espaço Beleza — Agendamento</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #ffffff;
+      --bg2: #f5f5f4;
+      --bg3: #eeece8;
+      --text: #1a1a18;
+      --text2: #6b6b67;
+      --text3: #9e9e9a;
+      --border: rgba(0,0,0,0.12);
+      --border2: rgba(0,0,0,0.25);
+      --success: #2e7d32;
+      --danger: #c62828;
+      --radius: 8px;
+      --radius-lg: 12px;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1e1e1c;
+        --bg2: #2a2a28;
+        --bg3: #333330;
+        --text: #f0ede8;
+        --text2: #a8a8a4;
+        --text3: #6b6b67;
+        --border: rgba(255,255,255,0.12);
+        --border2: rgba(255,255,255,0.25);
+        --success: #66bb6a;
+        --danger: #ef9a9a;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: var(--bg3);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 1rem;
+    }
+    #root {
+      max-width: 680px;
+      margin: 0 auto;
+      background: var(--bg3);
+    }
+    input {
+      width: 100%;
+      padding: 8px 12px;
+      border: 0.5px solid var(--border2);
+      border-radius: var(--radius);
+      font-size: 14px;
+      background: var(--bg);
+      color: var(--text);
+      outline: none;
+      height: 36px;
+    }
+    input:focus { border-color: #8b5cf6; box-shadow: 0 0 0 2px rgba(139,92,246,0.2); }
+    button { font-family: inherit; }
+  </style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect } = React;
+
+const SERVICES = [
+  { id: "manicure",    name: "Manicure",               duration: 60,  emoji: "💅"   },
+  { id: "pedicure",    name: "Pedicure",                duration: 60,  emoji: "🦶"   },
+  { id: "sobrancelha", name: "Design de Sobrancelha",  duration: 30,  emoji: "✨"   },
+  { id: "cilios",      name: "Extensão de Cílios",      duration: 120, emoji: "👁️"  },
+  { id: "limpeza",     name: "Limpeza de Pele",         duration: 90,  emoji: "🌿"   },
+  { id: "mani_pedi",   name: "Mani + Pedi",             duration: 120, emoji: "💅🦶" },
+];
+
+const START = 9 * 60, END = 19 * 60, INTERVAL = 30;
+const ADMIN_PASSWORD = "salao2024";
+const STORAGE_KEY = "salao_v1";
+
+function generateSlots() {
+  const s = [];
+  for (let m = START; m < END; m += INTERVAL) {
+    s.push({ time: m, label: `${String(Math.floor(m/60)).padStart(2,"0")}:${String(m%60).padStart(2,"0")}` });
+  }
+  return s;
+}
+const ALL_SLOTS = generateSlots();
+
+function getNext7Days() {
+  const days = [], today = new Date();
+  today.setHours(0,0,0,0);
+  for (let i = 0; i < 7; i++) { const d = new Date(today); d.setDate(today.getDate()+i); days.push(d); }
+  return days;
+}
+
+function dateKey(d) { return d.toISOString().split("T")[0]; }
+
+function dayLabel(d) {
+  const W = ["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"];
+  const M = ["Jan","Fev","Mar","Abr","Mai","Jun","Jul","Ago","Set","Out","Nov","Dez"];
+  const today = new Date(); today.setHours(0,0,0,0);
+  const diff = Math.round((d - today) / 86400000);
+  return {
+    prefix: diff===0 ? "Hoje" : diff===1 ? "Amanhã" : W[d.getDay()],
+    date: `${d.getDate()} ${M[d.getMonth()]}`
+  };
+}
+
+function availableSlots(dk, duration, appts) {
+  const day = appts[dk] || [];
+  return ALL_SLOTS.filter(slot => {
+    if (slot.time + duration > END) return false;
+    return !day.some(a => slot.time < a.time + a.duration && slot.time + duration > a.time);
+  });
+}
+
+function loadData() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; }
+}
+function saveData(d) {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch {}
+}
+
+// ── UI helpers ────────────────────────────────────────────────
+const card = { background: "var(--bg)", border: "0.5px solid var(--border)", borderRadius: "var(--radius-lg)", padding: "1rem 1.25rem" };
+const btn = (extra={}) => ({ fontFamily:"inherit", background:"transparent", border:"0.5px solid var(--border2)", borderRadius:"var(--radius)", padding:"6px 14px", cursor:"pointer", color:"var(--text2)", fontSize:13, ...extra });
+const purpleBtn = { fontFamily:"inherit", background:"#8b5cf6", border:"none", borderRadius:"var(--radius)", padding:"11px", cursor:"pointer", color:"#fff", fontWeight:500, fontSize:15, width:"100%" };
+const disabledBtn = { ...purpleBtn, background:"var(--bg2)", color:"var(--text3)", cursor:"not-allowed" };
+
+function SectionTitle({ children }) {
+  return <div style={{ fontSize:16, fontWeight:500, color:"var(--text)", marginBottom:16 }}>{children}</div>;
+}
+function BackBtn({ onClick }) {
+  return <button onClick={onClick} style={btn({ border:"none", padding:"0 0 12px 0" })}>← Voltar</button>;
+}
+function StepBar({ step }) {
+  const steps = ["Serviço","Data","Horário","Dados"];
+  return (
+    <div style={{ display:"flex", marginBottom:"1.5rem" }}>
+      {steps.map((s,i) => (
+        <div key={i} style={{ flex:1, textAlign:"center" }}>
+          <div style={{ display:"flex", alignItems:"center" }}>
+            {i>0 && <div style={{ flex:1, height:1, background: i<step ? "#8b5cf6" : "var(--border)" }} />}
+            <div style={{ width:24, height:24, borderRadius:"50%", background: i+1===step ? "#8b5cf6" : i+1<step ? "#a78bfa" : "var(--bg2)", display:"flex", alignItems:"center", justifyContent:"center", fontSize:11, color: i+1<=step ? "#fff" : "var(--text3)", fontWeight:500, border: i+1>step ? "0.5px solid var(--border)" : "none", flexShrink:0 }}>
+              {i+1<step ? "✓" : i+1}
+            </div>
+            {i<steps.length-1 && <div style={{ flex:1, height:1, background: i+1<step ? "#8b5cf6" : "var(--border)" }} />}
+          </div>
+          <div style={{ fontSize:10, color: i+1===step ? "var(--text)" : "var(--text3)", marginTop:4, fontWeight: i+1===step?500:400 }}>{s}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ── Main App ─────────────────────────────────────────────────
+export default function App() {
+  const [appts, setAppts]               = useState({});
+  const [view, setView]                 = useState("client");
+  const [step, setStep]                 = useState(1);
+  const [svc, setSvc]                   = useState(null);
+  const [day, setDay]                   = useState(null);
+  const [slot, setSlot]                 = useState(null);
+  const [name, setName]                 = useState("");
+  const [phone, setPhone]               = useState("");
+  const [done, setDone]                 = useState(false);
+  const [saving, setSaving]             = useState(false);
+  const [adminPassInput, setAdminPassInput] = useState("");
+  const [adminAuth, setAdminAuth]       = useState(false);
+  const days = getNext7Days();
+
+  useEffect(() => { setAppts(loadData()); }, []);
+
+  const book = () => {
+    if (!name.trim()) return;
+    setSaving(true);
+    const dk = dateKey(day);
+    const newA = { id: Date.now(), time: slot.time, timeLabel: slot.label, duration: svc.duration, serviceName: svc.name, clientName: name.trim(), clientPhone: phone.trim() };
+    const updated = { ...appts, [dk]: [...(appts[dk]||[]), newA] };
+    saveData(updated); setAppts(updated); setSaving(false); setDone(true);
+  };
+
+  const cancel = (dk, id) => {
+    const updated = { ...appts, [dk]: (appts[dk]||[]).filter(a => a.id!==id) };
+    saveData(updated); setAppts(updated);
+  };
+
+  const reset = () => { setStep(1); setSvc(null); setDay(null); setSlot(null); setName(""); setPhone(""); setDone(false); };
+
+  return (
+    <div style={{ fontFamily:"inherit", padding:"0.5rem 0" }}>
+      {/* Header */}
+      <div style={{ display:"flex", alignItems:"center", justifyContent:"space-between", marginBottom:"1.5rem" }}>
+        <div>
+          <div style={{ fontSize:22, fontWeight:500 }}>🌸 Espaço Beleza</div>
+          <div style={{ fontSize:13, color:"var(--text2)", marginTop:2 }}>Agende seu horário com facilidade</div>
+        </div>
+        <button onClick={() => { setView(view==="client"?"admin":"client"); setAdminAuth(false); setAdminPassInput(""); }} style={btn()}>
+          {view==="client" ? "⚙️ Admin" : "← Voltar"}
+        </button>
+      </div>
+
+      {/* Admin */}
+      {view==="admin" && !adminAuth && (
+        <div style={{ ...card, maxWidth:320, margin:"0 auto" }}>
+          <div style={{ fontSize:16, fontWeight:500, marginBottom:16 }}>Acesso administrativo</div>
+          <label style={{ fontSize:13, color:"var(--text2)", display:"block", marginBottom:6 }}>Senha</label>
+          <input type="password" value={adminPassInput} onChange={e=>setAdminPassInput(e.target.value)} placeholder="Digite a senha" onKeyDown={e=>{ if(e.key==="Enter"&&adminPassInput===ADMIN_PASSWORD) setAdminAuth(true); }} style={{ marginBottom:6 }} />
+          <div style={{ fontSize:11, color:"var(--text3)", marginBottom:14 }}>Senha padrão: salao2024</div>
+          <button onClick={()=>{ if(adminPassInput===ADMIN_PASSWORD) setAdminAuth(true); }} style={purpleBtn}>Entrar</button>
+        </div>
+      )}
+
+      {view==="admin" && adminAuth && (() => {
+        const all = [];
+        days.forEach(d => { const dk=dateKey(d); (appts[dk]||[]).forEach(a => all.push({...a, dk, d})); });
+        all.sort((a,b) => a.dk!==b.dk ? a.dk.localeCompare(b.dk) : a.time-b.time);
+        return (
+          <div>
+            <SectionTitle>Agendamentos da semana</SectionTitle>
+            {all.length===0
+              ? <div style={{ textAlign:"center", color:"var(--text2)", padding:"2rem", fontSize:14 }}>Nenhum agendamento nos próximos 7 dias.</div>
+              : <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+                  {all.map(a => {
+                    const dl = dayLabel(a.d);
+                    return (
+                      <div key={a.id} style={{ ...card, display:"flex", alignItems:"center", gap:12 }}>
+                        <div style={{ flex:1, minWidth:0 }}>
+                          <div style={{ fontWeight:500, fontSize:14 }}>{a.clientName}</div>
+                          <div style={{ fontSize:13, color:"var(--text2)", marginTop:2 }}>{a.serviceName} · {dl.prefix} {dl.date}, {a.timeLabel}</div>
+                          {a.clientPhone && <div style={{ fontSize:12, color:"var(--text3)", marginTop:2 }}>{a.clientPhone}</div>}
+                        </div>
+                        <div style={{ display:"flex", gap:8, flexShrink:0, alignItems:"center" }}>
+                          <span style={{ fontSize:12, background:"var(--bg2)", borderRadius:"var(--radius)", padding:"3px 8px", color:"var(--text2)" }}>{a.duration} min</span>
+                          <button onClick={()=>cancel(a.dk, a.id)} style={btn({ color:"var(--danger)", padding:"4px 10px" })}>Cancelar</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+            }
+          </div>
+        );
+      })()}
+
+      {/* Client — confirmed */}
+      {view==="client" && done && (
+        <div style={{ ...card, textAlign:"center", padding:"2.5rem" }}>
+          <div style={{ fontSize:48, marginBottom:12 }}>✅</div>
+          <div style={{ fontSize:18, fontWeight:500, marginBottom:8 }}>Agendamento confirmado!</div>
+          <div style={{ fontSize:14, color:"var(--text2)", marginBottom:6 }}><strong>{svc.name}</strong> em {dayLabel(day).prefix}, {dayLabel(day).date} às {slot.label}</div>
+          <div style={{ fontSize:13, color:"var(--text2)", marginBottom:"1.5rem" }}>Duração estimada: {svc.duration} min</div>
+          <button onClick={reset} style={btn({ margin:"0 auto" })}>Fazer novo agendamento</button>
+        </div>
+      )}
+
+      {/* Client steps */}
+      {view==="client" && !done && (
+        <div>
+          <StepBar step={step} />
+
+          {/* Step 1 */}
+          {step===1 && (
+            <div>
+              <SectionTitle>Escolha o serviço</SectionTitle>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(160px, 1fr))", gap:12 }}>
+                {SERVICES.map(sv => (
+                  <div key={sv.id} onClick={()=>{ setSvc(sv); setDay(null); setSlot(null); setStep(2); }}
+                    style={{ ...card, cursor:"pointer", transition:"border-color 0.15s" }}
+                    onMouseEnter={e=>e.currentTarget.style.borderColor="var(--border2)"}
+                    onMouseLeave={e=>e.currentTarget.style.borderColor="var(--border)"}>
+                    <div style={{ fontSize:24, marginBottom:8 }}>{sv.emoji}</div>
+                    <div style={{ fontWeight:500, fontSize:14, marginBottom:4 }}>{sv.name}</div>
+                    <div style={{ fontSize:12, color:"var(--text2)" }}>⏱ {sv.duration} min</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Step 2 */}
+          {step===2 && svc && (
+            <div>
+              <BackBtn onClick={()=>setStep(1)} />
+              <SectionTitle>Escolha o dia</SectionTitle>
+              <div style={{ fontSize:13, color:"var(--text2)", marginBottom:14 }}>Serviço: <strong>{svc.name}</strong> ({svc.duration} min)</div>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(110px, 1fr))", gap:10 }}>
+                {days.map(d => {
+                  const dk = dateKey(d);
+                  const avail = availableSlots(dk, svc.duration, appts);
+                  const { prefix, date: dl } = dayLabel(d);
+                  const weekend = d.getDay()===0 || d.getDay()===6;
+                  const disabled = weekend || avail.length===0;
+                  return (
+                    <div key={dk} onClick={()=>{ if(!disabled){ setDay(d); setSlot(null); setStep(3); } }}
+                      style={{ ...card, textAlign:"center", cursor: disabled?"not-allowed":"pointer", opacity: disabled?0.45:1, padding:"0.75rem" }}
+                      onMouseEnter={e=>{ if(!disabled) e.currentTarget.style.borderColor="var(--border2)"; }}
+                      onMouseLeave={e=>e.currentTarget.style.borderColor="var(--border)"}>
+                      <div style={{ fontSize:11, color:"var(--text2)", fontWeight:500 }}>{prefix}</div>
+                      <div style={{ fontSize:15, fontWeight:500, marginTop:2 }}>{dl}</div>
+                      <div style={{ fontSize:11, marginTop:4, color: weekend?"var(--text3)": avail.length>0?"var(--success)":"var(--danger)" }}>
+                        {weekend ? "Fechado" : avail.length===0 ? "Sem vagas" : `${avail.length} horário${avail.length>1?"s":""}`}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Step 3 */}
+          {step===3 && svc && day && (
+            <div>
+              <BackBtn onClick={()=>setStep(2)} />
+              <SectionTitle>Escolha o horário</SectionTitle>
+              <div style={{ fontSize:13, color:"var(--text2)", marginBottom:14 }}><strong>{svc.name}</strong> · {dayLabel(day).prefix}, {dayLabel(day).date}</div>
+              <div style={{ display:"grid", gridTemplateColumns:"repeat(auto-fill, minmax(85px, 1fr))", gap:8 }}>
+                {availableSlots(dateKey(day), svc.duration, appts).map(sl => (
+                  <div key={sl.time} onClick={()=>{ setSlot(sl); setStep(4); }}
+                    style={{ ...card, textAlign:"center", cursor:"pointer", fontWeight:500, fontSize:15, padding:"10px 8px" }}
+                    onMouseEnter={e=>e.currentTarget.style.background="var(--bg2)"}
+                    onMouseLeave={e=>e.currentTarget.style.background="var(--bg)"}>
+                    {sl.label}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Step 4 */}
+          {step===4 && svc && day && slot && (
+            <div>
+              <BackBtn onClick={()=>setStep(3)} />
+              <SectionTitle>Seus dados</SectionTitle>
+              <div style={{ background:"var(--bg2)", borderRadius:"var(--radius)", padding:"12px 16px", marginBottom:20, fontSize:14 }}>
+                {[["Serviço", svc.name], ["Data", `${dayLabel(day).prefix}, ${dayLabel(day).date}`], ["Horário", `${slot.label} (${svc.duration} min)`]].map(([k,v]) => (
+                  <div key={k} style={{ display:"flex", justifyContent:"space-between", marginBottom:4 }}>
+                    <span style={{ color:"var(--text2)" }}>{k}</span>
+                    <span style={{ fontWeight:500 }}>{v}</span>
+                  </div>
+                ))}
+              </div>
+              <div style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:20 }}>
+                <div>
+                  <label style={{ fontSize:13, color:"var(--text2)", display:"block", marginBottom:6 }}>Nome completo *</label>
+                  <input value={name} onChange={e=>setName(e.target.value)} placeholder="Seu nome" />
+                </div>
+                <div>
+                  <label style={{ fontSize:13, color:"var(--text2)", display:"block", marginBottom:6 }}>Telefone / WhatsApp</label>
+                  <input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="(11) 99999-9999" />
+                </div>
+              </div>
+              <button onClick={book} disabled={!name.trim()||saving} style={name.trim() ? purpleBtn : disabledBtn}>
+                {saving ? "Confirmando..." : "Confirmar Agendamento"}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
